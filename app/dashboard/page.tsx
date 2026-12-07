@@ -11,7 +11,7 @@ import { useApp } from "@/lib/AppContext";
 import { getRegion } from "@/lib/mockData";
 import { displayCode } from "@/lib/productId";
 import { buildStaffMonthly, buildStaffWeekly, buildAllMonthlyWeekly } from "@/components/charts/Charts";
-import { CONTACT_SOURCE_COLORS, paymentBadgeClass, staffLabel, VEHICLE_CATS, categorizeModel, splitMast, type CatFilter } from "@/lib/constants";
+import { CONTACT_SOURCE_COLORS, paymentBadgeClass, staffLabel, VEHICLE_CATS, categorizeModel, splitMast, splitsMastRow, type CatFilter } from "@/lib/constants";
 import { parseSvc, nextDue, daysUntil, SVC_SOON_DAYS } from "@/lib/warranty";
 import { isForkliftVehicle, closeDate } from "@/lib/commission";
 import { thaiDateShort, toIsoDate } from "@/lib/format";
@@ -272,7 +272,12 @@ export default function Dashboard() {
       const label = modelBrand ? base : `${brandOfSale(s)} ${base}`;
       // พิกัดยก: ใช้ของประจำรุ่น (ทุกคันตรงกัน) ไม่งั้นใช้ของคันนั้น — ป้ายรุ่นเดียวกันจะได้ไม่แตกเป็นหลายแถว
       const cap = spec && spec.caps.size === 1 ? [...spec.caps][0] : (meta?.cap ?? "");
-      const key = [label, cap].filter(Boolean).join(" · ");
+      // ตระกูลที่เสาสูงคนละราคา (CPD) → เอาเสาเข้าไปในคีย์ แยกแถวตามเสา
+      // ตระกูลอื่น → รวมเป็นรุ่นเดียว แล้วไปแจกแจงเสาใต้ชื่อรุ่น (ดู MAST_SPLIT_FAMILIES)
+      const mastPart = splitsMastRow(base)
+        ? (mastOfSale(s) ? `เสา ${mastOfSale(s)}` : "เสาไม่ระบุ")
+        : "";
+      const key = [label, cap, mastPart].filter(Boolean).join(" · ");
       const list = map.get(key) ?? [];
       list.push(s);
       map.set(key, list);
@@ -290,10 +295,12 @@ export default function Dashboard() {
           .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
           .map(([mm, n]) => (list.length > 1 ? `${mm} ×${n}` : mm))
           .join(" · ");
+        // แถวที่แยกตามเสาอยู่แล้ว (CPD) ชื่อรุ่นบอกเสาไว้ในป้ายแล้ว ไม่ต้องบอกซ้ำ
+        const alreadySplit = splitsMastRow(splitMast(String(list[0]?.forklift_model ?? "")).base);
         return {
           model, count: list.length, pct: Math.round((list.length / total) * 100),
           // เสาเดียวและไม่รู้ว่าเสาอะไร = ไม่มีอะไรให้บอก ไม่ต้องรกจอ
-          mastText: masts.size === 1 && masts.has("ไม่ระบุเสา") ? "" : mastText,
+          mastText: alreadySplit || (masts.size === 1 && masts.has("ไม่ระบุเสา")) ? "" : mastText,
           sales: [...list].sort((a, b) => closeDate(b).localeCompare(closeDate(a))),   // ปิดล่าสุดขึ้นก่อน
         };
       });

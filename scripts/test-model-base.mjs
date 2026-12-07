@@ -88,15 +88,36 @@ check("3.6) เสาตัวพิมพ์เล็ก → อ่านออ
   splitMast("CPD25-m300").base === "CPD25" && splitMast("CPD25-m300").mast === "M300",
   `ได้ base "${splitMast("CPD25-m300").base}" mast "${splitMast("CPD25-m300").mast}"`);
 
-// ── ผลรวมที่เจ้าของจะเห็น: CPD25 ต้องรวมกันได้จริง ─────────────────────────
+// ── ชื่อรุ่นฐานต้องรวมกันได้ (ใช้ตอนหาพิกัดยกประจำรุ่น) ─────────────────────
 const cpd = ["CPD25-M300", "CPD25-M300", "CPD25-M400", "CPD25-ZSM450", "CPD25-M600"];
 const grouped = new Set(cpd.map((m) => splitMast(m).base));
-check("4) CPD25 ห้าคันต่างเสา → รวมเป็นรุ่นเดียวในรายงาน",
+check("4) CPD25 ห้าคันต่างเสา → ชื่อรุ่นฐานต้องเป็นอันเดียวกัน",
   grouped.size === 1 && grouped.has("CPD25"), `ได้ ${grouped.size} รุ่น: ${[...grouped].join(", ")}`);
 const mixed = ["CPD25-M300", "CPD25-GC6LI-S"];
-check("5) เสาต่างกันรวมได้ แต่สเปกต่างกันต้องยังแยก (ตัวคุม)",
+check("5) เสาต่างกันฐานเดียวกัน แต่สเปกต่างกันต้องยังแยก (ตัวคุม)",
   new Set(mixed.map((m) => splitMast(m).base)).size === 2,
   "ยุบรวมสเปกแบตเข้ากับรุ่นธรรมดา");
+
+// ── ตระกูลไหนแยกแถวตามเสา ตระกูลไหนรวม (7 ธ.ค. 2569 · เจ้าของสั่ง) ──────────
+//    "ให้ CPD แยกตามเสา" — CPD เสาสูงคนละราคา ต้องเห็นแยก
+//    CPCD เจ้าของให้รวมเป็นรุ่นเดียว แล้วแจกแจงเสาใต้ชื่อรุ่น
+//    ⚠️ CPD กับ CPCD ต่างกันตัวเดียว เทียบผิดทีเดียวพลิกทั้งรายงาน
+const splitsMastRow = mod.splitsMastRow;
+if (typeof splitsMastRow !== "function") {
+  console.error('✗ lib/constants.ts ยังไม่มีฟังก์ชัน splitsMastRow — แยกตามเสาเฉพาะตระกูลยังทำไม่ได้');
+  cleanup();
+  process.exit(1);
+}
+for (const m of ["CPD25-M300", "CPD35-M600", "CPD15-ZSM450", "cpd25-m300", "  CPD25-M400  ", "CPD25"]) {
+  check(`6.${m.trim()}) CPD → แยกแถวตามเสา`, splitsMastRow(m) === true, "ยังรวมเป็นรุ่นเดียว");
+}
+for (const m of ["CPCD25-Q22K2", "CPCD25-M300", "CPCD30-M400", "CDD15J-M300", "CBD20-M200", "BF25", "EFL251", "CQD15"]) {
+  check(`7.${m}) ${m.match(/^[A-Z]+/i)[0]} → รวมเป็นรุ่นเดียว (ตัวคุม)`, splitsMastRow(m) === false,
+    "ถูกแยกตามเสาทั้งที่เจ้าของสั่งให้รวม");
+}
+check("8) ชื่อว่าง/ค่าว่าง → ไม่แยก ไม่พัง (ตัวคุม)",
+  splitsMastRow("") === false && splitsMastRow(null) === false && splitsMastRow(undefined) === false,
+  "ค่าว่างแล้วพังหรือแยกมั่ว");
 
 let fail = 0;
 for (const [name, ok, why] of cases) { console.log(`${name}: ${ok ? "✓" : "✗ " + why}`); if (!ok) fail++; }

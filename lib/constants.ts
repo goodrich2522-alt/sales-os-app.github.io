@@ -51,6 +51,24 @@ export function splitMast(model: string | null | undefined): { base: string; mas
 }
 
 /**
+ * ตระกูลที่ "ความสูงเสา" ถือเป็นของคนละแบบ → แยกแถวในรายงาน ไม่รวมเป็นรุ่นเดียว
+ *
+ * ⭐ (7 ธ.ค. 2569 · เจ้าของสั่ง "ให้ CPD แยกตามเสา")
+ *    CPD = โฟล์คลิฟท์ไฟฟ้า เสาสูงคนละราคากันชัดเจน เจ้าของต้องการเห็นแยก
+ *    CPCD = โฟล์คลิฟท์เครื่องยนต์ เจ้าของให้รวมเป็นรุ่นเดียว แล้วแจกแจงเสาใต้ชื่อรุ่น
+ *    ตระกูลอื่น (CDD/CBD/BF ...) รวมไว้ก่อน — เพิ่มชื่อตระกูลที่นี่ถ้าจะให้แยก
+ *
+ * เทียบแบบ "ชื่อตระกูลเต็ม" ไม่ใช่ขึ้นต้นด้วย — ไม่งั้น "CPD" จะไปจับ CPCD ด้วย
+ */
+export const MAST_SPLIT_FAMILIES: readonly string[] = ["CPD"];
+
+/** รุ่นนี้ต้องแยกแถวตามความสูงเสาไหม (ดู MAST_SPLIT_FAMILIES) */
+export function splitsMastRow(model: string | null | undefined): boolean {
+  const fam = String(model ?? "").trim().toUpperCase().match(/^[A-Z]+/);
+  return !!fam && MAST_SPLIT_FAMILIES.includes(fam[0]);
+}
+
+/**
  * ตรวจชื่อรุ่นว่าขัดกับความจริงไหม — คืนข้อความเตือน (ไม่มีปัญหา = undefined)
  *
  * ⭐ (23 ก.ย. 2569 · ผู้ใช้ยืนยัน) ตระกูล **CDD = รถยกลากกึ่งไฟฟ้า ไม่มีรุ่นลิเธียม**
