@@ -11,7 +11,7 @@ import { useApp } from "@/lib/AppContext";
 import { getRegion } from "@/lib/mockData";
 import { displayCode } from "@/lib/productId";
 import { buildStaffMonthly, buildStaffWeekly, buildAllMonthlyWeekly } from "@/components/charts/Charts";
-import { CONTACT_SOURCE_COLORS, paymentBadgeClass, staffLabel } from "@/lib/constants";
+import { CONTACT_SOURCE_COLORS, paymentBadgeClass, staffLabel, VEHICLE_CATS, categorizeModel, type CatFilter } from "@/lib/constants";
 import { parseSvc, nextDue, daysUntil, SVC_SOON_DAYS } from "@/lib/warranty";
 import { isForkliftVehicle, closeDate } from "@/lib/commission";
 import { thaiDateShort, toIsoDate } from "@/lib/format";
@@ -47,6 +47,15 @@ const WeeklyBreakdownChart = dynamic(
 );
 
 const MONTHS_TH = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+
+/**
+ * ชนิดสินค้าของรถคันหนึ่ง — ใช้ช่องที่กรอกไว้ก่อน ไม่มีค่อยเดาจากรหัสรุ่น
+ * (7 ธ.ค. 2569) เดิมช่องว่างตกเป็น "Forklift" เหมา ๆ ทำให้แฮนด์ลิฟท์/สแตกเกอร์
+ * ที่ยังไม่กรอกชนิดไปโผล่ปนในกองโฟล์คลิฟท์ ยอดแต่ละชนิดเลยเชื่อไม่ได้
+ */
+function catOfVehicle(f: { vehicle_category?: string | null; model?: string | null }): string {
+  return String(f.vehicle_category ?? "").trim() || categorizeModel(String(f.model ?? ""));
+}
 
 function fmt(n: number)  { return Number(n).toLocaleString("th-TH"); }
 // แสดงยอดแบบปรับอัตโนมัติ — ยอดน้อยโชว์เลขจริงเต็ม (ไม่ปัดเป็น 0.00 ล.) · ยอดหลักล้านโชว์ย่อ "ล."
@@ -181,7 +190,9 @@ export default function Dashboard() {
     forklifts.forEach(f => m.set(f.id, {
       mast: String((f.custom_fields as Record<string, unknown> | undefined)?.["MAST"] ?? "").trim(),
       cap: String(f.capacity ?? "").trim(),
-      cat: f.vehicle_category ?? "Forklift",
+      // ⚠️ ช่องชนิดรถว่าง → ต้องเดาจากรหัสรุ่น (กติกาเดียวกับที่จัดใน DB)
+      //    เดิมตกเป็น "Forklift" เหมา ๆ — แฮนด์ลิฟท์ที่ยังไม่กรอกชนิดจะไปโผล่ในกองโฟล์คลิฟท์
+      cat: catOfVehicle(f),
     }));
     return m;
   }, [forklifts]);
@@ -208,9 +219,36 @@ export default function Dashboard() {
   // กรอง "รุ่นขายดี" ตามแบรนด์ ("" = ทุกแบรนด์) — คลิกยี่ห้อที่ legend ใต้โดนัท
   const [modelBrand, setModelBrand] = useState<string>("");
   const [expandedModel, setExpandedModel] = useState<string | null>(null);  // รุ่นที่กดขยายดูรายการขาย
-  const modelSales = useMemo(
+
+  /**
+   * ── แยก "ชนิดสินค้า" ก่อนจัดอันดับรุ่น (7 ธ.ค. 2569 · เจ้าของสั่ง) ──
+   *
+   * เดิมเอาทุกชนิดมาแข่งอันดับในตารางเดียวแล้วตัดที่ 12 อันดับแรก
+   * ปัญหาคือแต่ละชนิดตั้งชื่อรุ่นคนละแบบ จึงแข่งกันอย่างไม่เป็นธรรม:
+   *   CPCD (โฟล์คลิฟท์เครื่องยนต์) เก็บเสาไว้คนละช่อง → รวมเป็นก้อนใหญ่ ขึ้นอันดับต้น
+   *   CPD  (โฟล์คลิฟท์ไฟฟ้า) ฝังเสา/สเปกไว้ในชื่อรุ่น → แตกเป็น 17 รหัส ตกอันดับหมด
+   * ผล: CPD ขายไป 37 คันแต่ไม่โผล่สักแถว เจ้าของเข้าใจว่า "ไม่มีการขาย CPD เลย"
+   * → แยกชนิดก่อน แล้วจัดอันดับภายในชนิดนั้น กองเล็กจึงไม่ถูกกองใหญ่กลบ
+   */
+  const [modelCat, setModelCat] = useState<CatFilter>("all");
+  const catOfSale = useCallback((s: Sale): string => {
+    const meta = fkMeta.get(s.forklift_id);
+    return meta?.cat || categorizeModel(String(s.forklift_model ?? ""));
+  }, [fkMeta]);
+  // ฐานก่อนกรองชนิด — ตัวเลขบนชิปต้องมาจากฐานเดียวกับตาราง ไม่งั้นบวกกันแล้วไม่เท่า "ทุกชนิด"
+  const modelBase = useMemo(
     () => (modelBrand ? sales.filter(s => brandOfSale(s) === modelBrand) : sales),
-    [sales, modelBrand]
+    [sales, modelBrand, brandOfSale]
+  );
+  const modelCatTotal = modelBase.length;
+  const catCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    modelBase.forEach(s => { const c = catOfSale(s); m.set(c, (m.get(c) ?? 0) + 1); });
+    return m;
+  }, [modelBase, catOfSale]);
+  const modelSales = useMemo(
+    () => (modelCat === "all" ? modelBase : modelBase.filter(s => catOfSale(s) === modelCat)),
+    [modelBase, modelCat, catOfSale]
   );
   const liveTopModels = useMemo(() => {
     // เก็บ "รายการขายจริง" ของแต่ละรุ่นไว้ด้วย — กดที่แถวแล้วขยายดูได้ว่าขายให้ใคร คันไหน เมื่อไหร่
@@ -234,12 +272,13 @@ export default function Dashboard() {
     const total = modelSales.length || 1; // สัดส่วนเทียบ "ภายในแบรนด์" เมื่อกรอง
     return [...map.entries()]
       .sort((a, b) => b[1].length - a[1].length)
-      .slice(0, modelBrand ? 12 : 8)   // แยกละเอียดขึ้น (พิกัด+เสา) จึงโชว์มากแถวขึ้น
+      // เลือกชนิดหรือแบรนด์แล้ว = ดูเจาะกองเดียว โชว์ได้ยาวขึ้นโดยไม่รก
+      .slice(0, modelBrand || modelCat !== "all" ? 12 : 8)
       .map(([model, list]) => ({
         model, count: list.length, pct: Math.round((list.length / total) * 100),
         sales: [...list].sort((a, b) => closeDate(b).localeCompare(closeDate(a))),   // ปิดล่าสุดขึ้นก่อน
       }));
-  }, [modelSales, fkMeta, modelSpec, modelBrand]);
+  }, [modelSales, fkMeta, modelSpec, modelBrand, modelCat]);
 
   // ── FIFO เฟส 5: สุขภาพสต็อก (อายุค้าง) — จากรถ "พร้อมขาย" ปัจจุบัน (ไม่ขึ้นกับตัวกรองปี) ──
   const agingMetrics = useMemo(() => {
@@ -644,7 +683,7 @@ export default function Dashboard() {
           </div>
           <div className="lg:col-span-2 bg-white rounded-2xl shadow-sm border border-slate-100 p-6">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <SectionHeader icon={<BarChart3 className="w-4 h-4 text-indigo-600" />} title="รุ่นขายดี" sub="แยกตามพิกัดยก + ความสูงเสา · กดที่แถวเพื่อดูรายคัน · คลิกยี่ห้อด้านซ้ายเพื่อดูเฉพาะแบรนด์" iconBg="bg-indigo-50" />
+              <SectionHeader icon={<BarChart3 className="w-4 h-4 text-indigo-600" />} title="รุ่นขายดี" sub="เลือกชนิดสินค้าก่อน แล้วจัดอันดับรุ่นในชนิดนั้น · กดที่แถวเพื่อดูรายคัน · คลิกยี่ห้อด้านซ้ายเพื่อดูเฉพาะแบรนด์" iconBg="bg-indigo-50" />
               {modelBrand && (
                 <div className="flex items-center gap-2 text-xs">
                   <span className="font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 px-2.5 py-1 rounded-full">เฉพาะ {modelBrand}</span>
@@ -652,12 +691,31 @@ export default function Dashboard() {
                 </div>
               )}
             </div>
+            {/* ── ชิปแยกชนิดสินค้า — ชุดเดียวกับหน้าสต็อก เรียงเหมือนกัน จะได้ไม่ต้องเรียนรู้ใหม่ ──
+                ชนิดที่ยังไม่เคยขายไม่ต้องขึ้นชิป (กดแล้วเจอจอว่างเปล่าประโยชน์) */}
+            <div className="flex flex-wrap gap-1.5 mt-3">
+              {([{ key: "all" as CatFilter, label: "ทุกชนิด", icon: "" },
+                 ...VEHICLE_CATS.map(c => ({ key: c.key as CatFilter, label: c.label, icon: c.icon }))]
+                .map(c => ({ ...c, n: c.key === "all" ? modelCatTotal : (catCounts.get(c.key) ?? 0) }))
+                .filter(c => c.key === "all" || c.n > 0)
+              ).map(c => (
+                <button key={c.key} data-cat-chip={c.key}
+                  onClick={() => { setModelCat(c.key); setExpandedModel(null); }}
+                  title={`ดูรุ่นขายดีเฉพาะ${c.label}`}
+                  className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold border transition-all ${
+                    modelCat === c.key ? "bg-indigo-600 text-white border-indigo-600"
+                      : "bg-white text-slate-600 border-slate-200 hover:border-indigo-300 hover:text-indigo-700"}`}>
+                  {c.icon && <span>{c.icon}</span>}{c.label}
+                  <span className={`rounded-full px-1.5 ${modelCat === c.key ? "bg-white/20" : "bg-slate-100 text-slate-500"}`}>{c.n}</span>
+                </button>
+              ))}
+            </div>
             <div className="flex flex-col gap-3.5 mt-5">
               {liveTopModels.length === 0 && <p className="text-xs text-slate-400 text-center py-4">ยังไม่มีข้อมูลการขาย</p>}
               {liveTopModels.map((m, i) => {
                 const open = expandedModel === m.model;
                 return (
-                <div key={m.model}>
+                <div key={m.model} data-top-model={m.model}>
                   {/* กดที่แถว = ขยายดูรายการขายของรุ่นนั้น (ขายให้ใคร คันไหน เมื่อไหร่ ราคาเท่าไร) */}
                   <button onClick={() => setExpandedModel(open ? null : m.model)}
                     className="flex items-center gap-3 w-full text-left group" title="กดเพื่อดูรายการขายของรุ่นนี้">
