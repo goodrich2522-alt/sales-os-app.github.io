@@ -33,7 +33,8 @@ await new Promise(r => srv.listen(4337, r));
  * ข้อมูลทดสอบ — จงใจเลียนของจริง:
  *   CPCD25-Q22K2  ×6  โฟล์คลิฟท์ · รุ่นเดียวก้อนใหญ่ (เสาอยู่ช่อง MAST)
  *   CPD25-*       ×5  โฟล์คลิฟท์ · แตกเป็น 5 รหัส รหัสละ 1 คัน ← ตัวที่เคยหาย
- *   CBD20J-LI-S   ×4  รถลากไฟฟ้า
+ *   CBD20J-LI-S   ×4  รถลากไฟฟ้า · ไม่มีเสาเลย ← ห้ามขึ้นป้าย "เสาไม่ระบุ" รกเปล่าๆ
+ *   CDD15J-M*     ×3  สแตกเกอร์ · เสาฝังในชื่อรุ่น ← ต้องแยกแถวตามเสา
  *   BF25          ×3  แฮนด์ลิฟท์ (ช่องชนิดรถ "ว่าง" → ต้องเดาจากรหัสรุ่น ไม่ใช่เหมาเป็นโฟล์คลิฟท์)
  */
 const PLAN = [
@@ -44,6 +45,10 @@ const PLAN = [
   { sn: "EL3", model: "CPD25-GC6LI-S", cat: "Forklift", mast: "" },
   { sn: "EL4", model: "CPD25-XAJ4-I", cat: "Forklift", mast: "" },
   ...Array.from({ length: 4 }, (_, i) => ({ sn: `PT${i}`, model: "CBD20J-LI-S", cat: "Electric Pallet Truck", mast: "" })),
+  // ⭐ CDD: เสาฝังในชื่อรุ่น ต้องแยกแถวตามเสา (M300 สองคัน · M200 หนึ่งคัน)
+  { sn: "ST0", model: "CDD15J-M300", cat: "Stacker", mast: "" },
+  { sn: "ST1", model: "CDD15J-M300", cat: "Stacker", mast: "" },
+  { sn: "ST2", model: "CDD15J-M200", cat: "Stacker", mast: "" },
   // ⭐ ตัวคุม: ช่องชนิดรถว่าง — ต้องจัดจากรหัสรุ่น (BF = แฮนด์ลิฟท์) ไม่ใช่ตกเป็นโฟล์คลิฟท์
   ...Array.from({ length: 3 }, (_, i) => ({ sn: `HL${i}`, model: "BF25", cat: "", mast: "" })),
 ];
@@ -111,7 +116,7 @@ const rowText = async () => (await rows().allInnerTexts()).join(" | ").replace(/
 const nChips = await page.locator("[data-cat-chip]").count();
 if (!nChips) {
   console.log("1) มีชิปแยกชนิดสินค้าเหนือตารางรุ่นขายดี: ✗ ไม่เจอชิปเลย — ตารางยังเอาทุกชนิดมาแข่งกันในตารางเดียว");
-  console.log("\n✗ ไม่ผ่าน 1/9 ข้อ");
+  console.log("\n✗ ไม่ผ่าน 1/11 ข้อ");
   await browser.close(); srv.close(); process.exit(1);
 }
 ok("1) มีชิปแยกชนิดสินค้าเหนือตารางรุ่นขายดี", nChips >= 3, `เจอ ${nChips} ชิป`);
@@ -122,9 +127,10 @@ const all = await txt(chip("all"));
 const fk = await txt(chip("Forklift"));
 const pt = await txt(chip("Electric Pallet Truck"));
 const hl = await txt(chip("Handlift"));
+const st = await txt(chip("Stacker"));
 ok("2) ตัวเลขบนชิปตรงกับยอดขายจริง",
-  /18/.test(all) && /11/.test(fk) && /\b4\b/.test(pt) && /\b3\b/.test(hl),
-  `ควรเป็น ทุกชนิด 18 · โฟล์คลิฟท์ 11 · รถลากไฟฟ้า 4 · แฮนด์ลิฟท์ 3 · ได้ "${all}" "${fk}" "${pt}" "${hl}"`);
+  /21/.test(all) && /11/.test(fk) && /\b4\b/.test(pt) && /\b3\b/.test(hl) && /\b3\b/.test(st),
+  `ควรเป็น ทุกชนิด 21 · โฟล์คลิฟท์ 11 · รถลากไฟฟ้า 4 · แฮนด์ลิฟท์ 3 · สแตกเกอร์ 3 · ได้ "${all}" "${fk}" "${pt}" "${hl}" "${st}"`);
 
 // ⭐ 3) รูที่ทำให้ CPD หาย — เลือกโฟล์คลิฟท์แล้ว CPD ต้องโผล่
 await chip("Forklift").click();
@@ -191,7 +197,28 @@ ok("9) แยกตามเสาแล้ว CPD ต้องยังโผ�
   /CPD25/.test(fkAfter) && (await rows().count()) >= 5,
   `CPD หายจากตารางอีกแล้ว — เห็น "${fkAfter.slice(0, 180)}"`);
 
+// ── 10-11) CDD/CBD (7 ธ.ค. 2569 · เจ้าของสั่ง "ให้ CDD กับ CBD แยกเสาด้วย") ──
+// 10) CDD เสาฝังในชื่อรุ่น → แยกแถวตามเสา M300 ×2 คนละแถวกับ M200 ×1
+await chip("Stacker").click();
+await page.waitForTimeout(600);
+const cddRows = rowOf("HELI CDD15J ·");
+const nCdd = await cddRows.count();
+const cddText = nCdd ? (await cddRows.allInnerTexts()).join(" | ").replace(/\s+/g, " ") : "(ไม่มีแถวนี้)";
+ok("10) CDD แยกแถวตามเสา → เสา M300 2 คัน · เสา M200 1 คัน",
+  nCdd === 2 && /เสา M300/.test(cddText) && /เสา M200/.test(cddText)
+    && /2 คัน/.test(cddText) && /1 คัน/.test(cddText),
+  `ควรได้ 2 แถว ได้ ${nCdd} แถว — "${cddText.slice(0, 180)}"`);
+
+// ⭐ 11) ตัวคุม: CBD อยู่ในตระกูลที่แยกตามเสา แต่รถลากพาเลทไม่มีเสาตั้งแต่ต้น
+//        → ต้องรวมแถวเดียว 4 คัน และ **ห้าม** มีคำว่า "เสาไม่ระบุ" โผล่มารกจอ
+await chip("Electric Pallet Truck").click();
+await page.waitForTimeout(600);
+const cbd = await oneRow("HELI CBD20J-LI-S");
+ok("11) CBD ที่ไม่มีเสาเลย → รวมแถวเดียว 4 คัน ห้ามขึ้น \"เสาไม่ระบุ\" (ตัวคุม)",
+  cbd.n === 1 && /4 คัน/.test(cbd.text) && !/ไม่ระบุ/.test(cbd.text),
+  `เจอ ${cbd.n} แถว — "${cbd.text.slice(0, 160)}"`);
+
 if (errs.length) console.log("error:", [...new Set(errs)].slice(0, 2).join(" | "));
-console.log(fail.length === 0 ? "\nผ่านทั้งหมด 9/9 ข้อ" : `\n✗ ไม่ผ่าน ${fail.length}/9 ข้อ`);
+console.log(fail.length === 0 ? "\nผ่านทั้งหมด 11/11 ข้อ" : `\n✗ ไม่ผ่าน ${fail.length}/11 ข้อ`);
 await browser.close(); srv.close();
 process.exitCode = fail.length === 0 ? 0 : 1;

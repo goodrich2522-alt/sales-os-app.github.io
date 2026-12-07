@@ -99,7 +99,7 @@ check("5) เสาต่างกันฐานเดียวกัน แต
   "ยุบรวมสเปกแบตเข้ากับรุ่นธรรมดา");
 
 // ── ตระกูลไหนแยกแถวตามเสา ตระกูลไหนรวม (7 ธ.ค. 2569 · เจ้าของสั่ง) ──────────
-//    "ให้ CPD แยกตามเสา" — CPD เสาสูงคนละราคา ต้องเห็นแยก
+//    "ให้ CPD แยกตามเสา" + "ให้ CDD กับ CBD แยกเสาด้วย" — เสาสูงคนละราคา ต้องเห็นแยก
 //    CPCD เจ้าของให้รวมเป็นรุ่นเดียว แล้วแจกแจงเสาใต้ชื่อรุ่น
 //    ⚠️ CPD กับ CPCD ต่างกันตัวเดียว เทียบผิดทีเดียวพลิกทั้งรายงาน
 const splitsMastRow = mod.splitsMastRow;
@@ -108,10 +108,15 @@ if (typeof splitsMastRow !== "function") {
   cleanup();
   process.exit(1);
 }
-for (const m of ["CPD25-M300", "CPD35-M600", "CPD15-ZSM450", "cpd25-m300", "  CPD25-M400  ", "CPD25"]) {
-  check(`6.${m.trim()}) CPD → แยกแถวตามเสา`, splitsMastRow(m) === true, "ยังรวมเป็นรุ่นเดียว");
+for (const m of [
+  "CPD25-M300", "CPD35-M600", "CPD15-ZSM450", "cpd25-m300", "  CPD25-M400  ", "CPD25",
+  "CDD15J-M300", "CDD20-M200", "cdd15j-m300",      // รถยกลากกึ่งไฟฟ้า
+  "CBD20-M200", "CBD15J-ZSM450", "CBD20J-LI-S",    // รถลาก/ยกไฟฟ้า
+]) {
+  check(`6.${m.trim()}) ${m.trim().toUpperCase().match(/^[A-Z]+/)[0]} → แยกแถวตามเสา`,
+    splitsMastRow(m) === true, "ยังรวมเป็นรุ่นเดียว");
 }
-for (const m of ["CPCD25-Q22K2", "CPCD25-M300", "CPCD30-M400", "CDD15J-M300", "CBD20-M200", "BF25", "EFL251", "CQD15"]) {
+for (const m of ["CPCD25-Q22K2", "CPCD25-M300", "CPCD30-M400", "BF25", "EFL251", "CQD15", "CQDM15", "CBS15"]) {
   check(`7.${m}) ${m.match(/^[A-Z]+/i)[0]} → รวมเป็นรุ่นเดียว (ตัวคุม)`, splitsMastRow(m) === false,
     "ถูกแยกตามเสาทั้งที่เจ้าของสั่งให้รวม");
 }

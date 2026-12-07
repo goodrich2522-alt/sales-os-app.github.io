@@ -201,13 +201,19 @@ export default function Dashboard() {
   // ⭐ (7 ธ.ค. 2569) คีย์เป็น "ชื่อรุ่นฐาน" (ตัดความสูงเสาท้ายชื่อออกด้วย splitMast)
   //    เพราะ CPD25-M300 / CPD25-M400 คือรุ่นเดียวกันต่างเสา พิกัดยกย่อมเท่ากัน
   const modelSpec = useMemo(() => {
-    const m = new Map<string, { caps: Set<string> }>();
+    const m = new Map<string, { caps: Set<string>; hasMast: boolean }>();
     forklifts.forEach(f => {
-      const key = splitMast(String(f.model ?? "")).base.toUpperCase();
+      const { base, mast } = splitMast(String(f.model ?? ""));
+      const key = base.toUpperCase();
       if (!key) return;
-      const g = m.get(key) ?? { caps: new Set<string>() };
+      const g = m.get(key) ?? { caps: new Set<string>(), hasMast: false };
       const cap = String(f.capacity ?? "").trim();
       if (cap) g.caps.add(cap);
+      // ⭐ รุ่นนี้ "เสา" เป็นตัวแยกจริงไหม — ดูจากของจริงว่ามีคันไหนรู้เสาบ้าง
+      //    เสาอยู่ได้ 2 ที่: ช่อง MAST หรือฝังท้ายชื่อรุ่น
+      //    ไม่มีคันไหนรู้เสาเลย (เช่น CBD20J-LI-S รถลากพาเลท ไม่มีเสาตั้งแต่ต้น)
+      //    → ห้ามขึ้นป้าย "เสาไม่ระบุ" รกเปล่าๆ
+      if (mast || String((f.custom_fields as Record<string, unknown> | undefined)?.["MAST"] ?? "").trim()) g.hasMast = true;
       m.set(key, g);
     });
     return m;
@@ -272,10 +278,12 @@ export default function Dashboard() {
       const label = modelBrand ? base : `${brandOfSale(s)} ${base}`;
       // พิกัดยก: ใช้ของประจำรุ่น (ทุกคันตรงกัน) ไม่งั้นใช้ของคันนั้น — ป้ายรุ่นเดียวกันจะได้ไม่แตกเป็นหลายแถว
       const cap = spec && spec.caps.size === 1 ? [...spec.caps][0] : (meta?.cap ?? "");
-      // ตระกูลที่เสาสูงคนละราคา (CPD) → เอาเสาเข้าไปในคีย์ แยกแถวตามเสา
+      // ตระกูลที่เสาสูงคนละราคา (CPD/CDD/CBD) → เอาเสาเข้าไปในคีย์ แยกแถวตามเสา
       // ตระกูลอื่น → รวมเป็นรุ่นเดียว แล้วไปแจกแจงเสาใต้ชื่อรุ่น (ดู MAST_SPLIT_FAMILIES)
-      const mastPart = splitsMastRow(base)
-        ? (mastOfSale(s) ? `เสา ${mastOfSale(s)}` : "เสาไม่ระบุ")
+      // รุ่นที่ไม่มีคันไหนรู้เสาเลย → ไม่ต้องมีป้ายเสา (รถลากพาเลทไม่มีเสาตั้งแต่ต้น)
+      const mast = mastOfSale(s);
+      const mastPart = splitsMastRow(base) && (mast || spec?.hasMast)
+        ? (mast ? `เสา ${mast}` : "เสาไม่ระบุ")
         : "";
       const key = [label, cap, mastPart].filter(Boolean).join(" · ");
       const list = map.get(key) ?? [];
