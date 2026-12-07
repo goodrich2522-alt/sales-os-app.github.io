@@ -11,7 +11,7 @@ import { useApp } from "@/lib/AppContext";
 import { getRegion } from "@/lib/mockData";
 import { displayCode } from "@/lib/productId";
 import { buildStaffMonthly, buildStaffWeekly, buildAllMonthlyWeekly } from "@/components/charts/Charts";
-import { CONTACT_SOURCE_COLORS, paymentBadgeClass, staffLabel, VEHICLE_CATS, categorizeModel, type CatFilter } from "@/lib/constants";
+import { CONTACT_SOURCE_COLORS, paymentBadgeClass, staffLabel, VEHICLE_CATS, categorizeModel, splitMast, type CatFilter } from "@/lib/constants";
 import { parseSvc, nextDue, daysUntil, SVC_SOON_DAYS } from "@/lib/warranty";
 import { isForkliftVehicle, closeDate } from "@/lib/commission";
 import { thaiDateShort, toIsoDate } from "@/lib/format";
@@ -197,21 +197,18 @@ export default function Dashboard() {
     return m;
   }, [forklifts]);
 
-  // สเปกประจำรุ่น — "รุ่นนี้มีเสาไหม" และ "พิกัดยกเท่าไร"
-  // ⭐ (22 ก.ย. 2569) เดิมต่อท้ายความสูงเสาเฉพาะหมวด Forklift รถคลัง (CDD/CBD stacker) จึงถูกยุบรวม
-  //    ทั้งที่ความสูงเสาต่างกัน (M200/M250/M300) — ของคนละแบบ ราคาคนละราคา
-  //    ตอนนี้ดูจากข้อมูลจริง: รุ่นไหนมีคันที่กรอก MAST ไว้ = รุ่นที่ "เสา" เป็นตัวแยก
-  //    พิกัดยกเอาจากทะเบียนรถ ใช้เมื่อทุกคันของรุ่นนั้นพิกัดเดียวกัน (ไม่งั้นไม่เดา)
+  // พิกัดยกประจำรุ่น — ใช้เมื่อทุกคันของรุ่นนั้นพิกัดเดียวกัน (ไม่งั้นไม่เดา ใช้ของคันนั้นไป)
+  // ⭐ (7 ธ.ค. 2569) คีย์เป็น "ชื่อรุ่นฐาน" (ตัดความสูงเสาท้ายชื่อออกด้วย splitMast)
+  //    เพราะ CPD25-M300 / CPD25-M400 คือรุ่นเดียวกันต่างเสา พิกัดยกย่อมเท่ากัน
   const modelSpec = useMemo(() => {
-    const m = new Map<string, { hasMast: boolean; caps: Set<string> }>();
+    const m = new Map<string, { caps: Set<string> }>();
     forklifts.forEach(f => {
-      const model = String(f.model ?? "").trim().toUpperCase();
-      if (!model) return;
-      const g = m.get(model) ?? { hasMast: false, caps: new Set<string>() };
-      if (String((f.custom_fields as Record<string, unknown> | undefined)?.["MAST"] ?? "").trim()) g.hasMast = true;
+      const key = splitMast(String(f.model ?? "")).base.toUpperCase();
+      if (!key) return;
+      const g = m.get(key) ?? { caps: new Set<string>() };
       const cap = String(f.capacity ?? "").trim();
       if (cap) g.caps.add(cap);
-      m.set(model, g);
+      m.set(key, g);
     });
     return m;
   }, [forklifts]);
@@ -250,21 +247,32 @@ export default function Dashboard() {
     () => (modelCat === "all" ? modelBase : modelBase.filter(s => catOfSale(s) === modelCat)),
     [modelBase, modelCat, catOfSale]
   );
+  /**
+   * ความสูงเสาของรถคันนั้น — อยู่ได้ 2 ที่ ต้องดูทั้งคู่
+   *   ช่อง MAST ในทะเบียนรถ (CPCD ทำแบบนี้)  หรือ  ฝังท้ายชื่อรุ่น (CPD/CDD ทำแบบนี้)
+   */
+  const mastOfSale = useCallback((s: Sale): string => {
+    const field = String(fkMeta.get(s.forklift_id)?.mast ?? "").trim();
+    return field || splitMast(String(s.forklift_model ?? "")).mast;
+  }, [fkMeta]);
+
   const liveTopModels = useMemo(() => {
     // เก็บ "รายการขายจริง" ของแต่ละรุ่นไว้ด้วย — กดที่แถวแล้วขยายดูได้ว่าขายให้ใคร คันไหน เมื่อไหร่
     const map = new Map<string, Sale[]>();
     modelSales.forEach(s => {
       const meta = fkMeta.get(s.forklift_id);
-      const model = s.forklift_model || "";
-      const spec = modelSpec.get(model.trim().toUpperCase());
+      // ⭐ (7 ธ.ค. 2569 · เจ้าของสั่ง "รวมรุ่นตามแสดงผล")
+      //    จัดอันดับด้วย "ชื่อรุ่นฐาน" — ตัดความสูงเสาท้ายชื่อออก แล้วไปโชว์เป็นรายละเอียดในแถว
+      //    เดิม CPD25-M300 / -M400 / -ZSM450 นับเป็น 3 รุ่น กองละไม่กี่คัน จึงไม่ติดอันดับ
+      //    ทั้งที่เป็นรุ่นเดียวกันต่างความสูงเสา · ไม่แก้ข้อมูลในฐานข้อมูล ใบขายย้อนหลังไม่ถูกแตะ
+      //    ⚠️ ตัดแค่เสา — สเปกแบต/ชุดขับ (GC6LI-S / A6 / Q22K2) ยังแยกแถวเหมือนเดิม ของคนละราคา
+      const base = splitMast(String(s.forklift_model ?? "")).base;
+      const spec = modelSpec.get(base.toUpperCase());
       // กรองแบรนด์แล้ว → ตัดชื่อแบรนด์ออกจากป้าย (ไม่ต้องซ้ำ)
-      const label = modelBrand ? model : `${brandOfSale(s)} ${model}`;
+      const label = modelBrand ? base : `${brandOfSale(s)} ${base}`;
       // พิกัดยก: ใช้ของประจำรุ่น (ทุกคันตรงกัน) ไม่งั้นใช้ของคันนั้น — ป้ายรุ่นเดียวกันจะได้ไม่แตกเป็นหลายแถว
       const cap = spec && spec.caps.size === 1 ? [...spec.caps][0] : (meta?.cap ?? "");
-      const mast = meta?.mast ?? "";
-      // รุ่นที่ "เสา" เป็นตัวแยก → คันที่ยังไม่กรอกเสาแยกเป็น "เสาไม่ระบุ" ไม่ยุบรวมกับคันที่รู้เสา
-      const mastPart = spec?.hasMast ? (mast ? `เสา ${mast}` : "เสาไม่ระบุ") : "";
-      const key = [label, cap, mastPart].filter(Boolean).join(" · ");
+      const key = [label, cap].filter(Boolean).join(" · ");
       const list = map.get(key) ?? [];
       list.push(s);
       map.set(key, list);
@@ -274,11 +282,22 @@ export default function Dashboard() {
       .sort((a, b) => b[1].length - a[1].length)
       // เลือกชนิดหรือแบรนด์แล้ว = ดูเจาะกองเดียว โชว์ได้ยาวขึ้นโดยไม่รก
       .slice(0, modelBrand || modelCat !== "all" ? 12 : 8)
-      .map(([model, list]) => ({
-        model, count: list.length, pct: Math.round((list.length / total) * 100),
-        sales: [...list].sort((a, b) => closeDate(b).localeCompare(closeDate(a))),   // ปิดล่าสุดขึ้นก่อน
-      }));
-  }, [modelSales, fkMeta, modelSpec, modelBrand, modelCat]);
+      .map(([model, list]) => {
+        // รวมรุ่นแล้วห้ามทำข้อมูลเสาหาย — แจกแจงไว้ใต้ชื่อรุ่นว่าเสาไหนกี่คัน
+        const masts = new Map<string, number>();
+        list.forEach(s => { const mm = mastOfSale(s) || "ไม่ระบุเสา"; masts.set(mm, (masts.get(mm) ?? 0) + 1); });
+        const mastText = [...masts.entries()]
+          .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+          .map(([mm, n]) => (list.length > 1 ? `${mm} ×${n}` : mm))
+          .join(" · ");
+        return {
+          model, count: list.length, pct: Math.round((list.length / total) * 100),
+          // เสาเดียวและไม่รู้ว่าเสาอะไร = ไม่มีอะไรให้บอก ไม่ต้องรกจอ
+          mastText: masts.size === 1 && masts.has("ไม่ระบุเสา") ? "" : mastText,
+          sales: [...list].sort((a, b) => closeDate(b).localeCompare(closeDate(a))),   // ปิดล่าสุดขึ้นก่อน
+        };
+      });
+  }, [modelSales, fkMeta, modelSpec, modelBrand, modelCat, mastOfSale]);
 
   // ── FIFO เฟส 5: สุขภาพสต็อก (อายุค้าง) — จากรถ "พร้อมขาย" ปัจจุบัน (ไม่ขึ้นกับตัวกรองปี) ──
   const agingMetrics = useMemo(() => {
@@ -732,6 +751,12 @@ export default function Dashboard() {
                           <span className="text-xs font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">{m.count} คัน</span>
                         </div>
                       </div>
+                      {/* รวมรุ่นแล้วต้องไม่ทำข้อมูลเสาหาย — บอกว่าในกองนี้เสาไหนกี่คัน */}
+                      {m.mastText && (
+                        <p className="text-[11px] text-slate-500 mb-1.5 truncate" data-mast-breakdown={m.model}>
+                          เสา {m.mastText}
+                        </p>
+                      )}
                       <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
                         <div className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-blue-500"
                           style={{ width: `${m.pct}%` }} />

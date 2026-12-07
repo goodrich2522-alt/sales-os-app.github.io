@@ -111,7 +111,7 @@ const rowText = async () => (await rows().allInnerTexts()).join(" | ").replace(/
 const nChips = await page.locator("[data-cat-chip]").count();
 if (!nChips) {
   console.log("1) มีชิปแยกชนิดสินค้าเหนือตารางรุ่นขายดี: ✗ ไม่เจอชิปเลย — ตารางยังเอาทุกชนิดมาแข่งกันในตารางเดียว");
-  console.log("\n✗ ไม่ผ่าน 1/5 ข้อ");
+  console.log("\n✗ ไม่ผ่าน 1/9 ข้อ");
   await browser.close(); srv.close(); process.exit(1);
 }
 ok("1) มีชิปแยกชนิดสินค้าเหนือตารางรุ่นขายดี", nChips >= 3, `เจอ ${nChips} ชิป`);
@@ -147,7 +147,46 @@ ok("5) ชนิดรถว่าง → จัดจากรหัสรุ�
   /BF25/.test(hlRows) && !/CPCD|CPD25/.test(hlRows),
   `BF25 ควรอยู่ในแฮนด์ลิฟท์ ไม่ใช่โฟล์คลิฟท์ — เห็น "${hlRows.slice(0, 160)}"`);
 
+/**
+ * ── รวมรุ่นตอนแสดงผล (7 ธ.ค. 2569 · เจ้าของสั่ง "รวมรุ่นตามแสดงผล") ──
+ * ชิปช่วยให้ CPD ไม่ถูกแฮนด์ลิฟท์เบียดตก แต่ CPD ยังแตกเป็นหลายรหัสเพราะเสาฝังในชื่อรุ่น
+ * → จัดอันดับด้วยชื่อรุ่นฐาน (ตัดเสาท้ายชื่อ) แล้วโชว์เสาเป็นรายละเอียดใต้ชื่อรุ่น
+ * เส้นแบ่ง: รวมได้แค่ "ต่างเสา" · "ต่างสเปกแบต/ชุดขับ" ห้ามรวม ของคนละราคา
+ */
+await chip("Forklift").click();
+await page.waitForTimeout(600);
+const rowOf = sel => page.locator(`[data-top-model^="${sel}"]`);
+const oneRow = async sel => {
+  const l = rowOf(sel);
+  const n = await l.count();
+  return { n, text: n ? (await l.first().innerText()).replace(/\s+/g, " ") : "(ไม่มีแถวนี้)" };
+};
+
+// ⭐ 6) รูของจริง: CPD25 สามคันต่างเสา (M300/M400/M600) ต้องรวมเป็นแถวเดียว 3 คัน
+const cpd = await oneRow("HELI CPD25 ·");
+ok("6) CPD25 ต่างเสา 3 คัน → รวมเป็นแถวเดียว นับ 3 คัน",
+  cpd.n === 1 && /3 คัน/.test(cpd.text),
+  `เจอ ${cpd.n} แถว — "${cpd.text.slice(0, 120)}" (ยังแตกเป็นรหัสละคัน จึงไม่ติดอันดับ)`);
+
+// 7) รวมแล้วห้ามทำข้อมูลเสาหาย — ต้องแจกแจงใต้ชื่อรุ่นว่าเสาไหนกี่คัน
+ok("7) รวมแล้วยังบอกได้ว่าเสาไหนกี่คัน (ข้อมูลไม่หาย)",
+  /M300/.test(cpd.text) && /M400/.test(cpd.text) && /M600/.test(cpd.text),
+  `ควรเห็นเสา M300 M400 M600 ในแถว — ได้ "${cpd.text.slice(0, 120)}"`);
+
+// 8) ตัวคุม: สเปกแบต/ชุดขับต่างกัน = คนละสินค้า คนละราคา ห้ามยุบรวมเข้า CPD25
+const spec1 = await oneRow("HELI CPD25-GC6LI-S");
+const spec2 = await oneRow("HELI CPD25-XAJ4-I");
+ok("8) สเปกแบต/ชุดขับต่างกัน → ต้องยังแยกแถว (ตัวคุม)",
+  spec1.n === 1 && spec2.n === 1 && /1 คัน/.test(spec1.text) && /1 คัน/.test(spec2.text),
+  `GC6LI-S ${spec1.n} แถว / XAJ4-I ${spec2.n} แถว — ยุบรวมของคนละราคาเข้าด้วยกัน`);
+
+// 9) ตัวคุม: เสาที่อยู่ "ช่อง MAST" (แบบ CPCD) ก็ต้องรวมและแจกแจงด้วยกติกาเดียวกัน
+const cpcd = await oneRow("HELI CPCD25-Q22K2");
+ok("9) เสาในช่อง MAST → รวมแถวเดียว 6 คัน และแจกแจง M300 ×3 · M400 ×3 (ตัวคุม)",
+  cpcd.n === 1 && /6 คัน/.test(cpcd.text) && /M300 ×3/.test(cpcd.text) && /M400 ×3/.test(cpcd.text),
+  `เจอ ${cpcd.n} แถว — "${cpcd.text.slice(0, 140)}"`);
+
 if (errs.length) console.log("error:", [...new Set(errs)].slice(0, 2).join(" | "));
-console.log(fail.length === 0 ? "\nผ่านทั้งหมด 5/5 ข้อ" : `\n✗ ไม่ผ่าน ${fail.length}/5 ข้อ`);
+console.log(fail.length === 0 ? "\nผ่านทั้งหมด 9/9 ข้อ" : `\n✗ ไม่ผ่าน ${fail.length}/9 ข้อ`);
 await browser.close(); srv.close();
 process.exitCode = fail.length === 0 ? 0 : 1;
